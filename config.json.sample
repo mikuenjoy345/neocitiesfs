@@ -1,0 +1,5 @@
+{
+	"user":"username",
+	"pass":"password; or delete this line and api key will be used",
+	"api":"aaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
