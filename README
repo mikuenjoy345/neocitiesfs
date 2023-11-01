@@ -2,7 +2,5 @@ install Unix::Mknod-0.05 or Fuse won't install:
   $ git clone <path>
   $ cpanm .
 
-super buggy:
-
-truncate a mess
-Fuse error 34
+known issues:
+  file managers/explorers, like Thunar, may incorrectly say that there is only so much space on the VFS.
