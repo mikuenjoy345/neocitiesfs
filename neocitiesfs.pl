@@ -1,4 +1,4 @@
-#!/usr/bin/perl -w
+#!/usr/bin/perl
 # This program is free software: you can redistribute it and/or modify it under the terms of
 # the GNU General Public License as published by the Free Software Foundation, either version
 # 3 of the License, or (at your option) any later version.
@@ -9,8 +9,9 @@
 #
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
-# author: jake [a\ jakes-mail dot top
+# author: jake [a\ jjakke dot com
 # release: 29, Oct 2023
+# updoot:  30, Dec 2024
 
 use strict;
 use warnings;
@@ -23,8 +24,8 @@ use POSIX qw(ENOENT EISDIR EINVAL EEXIST ENOTEMPTY EACCES EFBIG
 use File::Slurper qw(read_text read_binary write_binary);
 use Mojo::Date;
 use Getopt::Long;
-use Carp::Always;
-use Smart::Comments;
+#use Carp::Always;
+#use Smart::Comments;
 use File::Temp qw(tempfile tempdir);
 use threads;
 use threads::shared;
@@ -33,12 +34,14 @@ my $user;
 my $pass;
 my $api;
 my $mountpoint;
+my $paid;
 my $config;
 GetOptions ("user=s" => \$user,
 			"pass=s"   => \$pass,
 			"api=s"  => \$api,
 			"mountpoint=s" => \$mountpoint,
 			"config=s" => \$config,
+			"paid=n" => \$paid,
 		)
 or die("Error in command line arguments\n");
 
@@ -56,6 +59,9 @@ or die("Error in command line arguments\n");
 				}
 				if (exists $config_ref->{api}) {
 					$api = $config_ref->{api} if not $api;
+				}
+				if (exists $config_ref->{paid}) {
+					$paid = $config_ref->{paid} if not $paid;
 				}
 			}
 			else {
@@ -82,6 +88,7 @@ my %files :shared;
 my $suppress_list_update = 0;
 
 # for neocities, it can only be dir or file
+## no critic (leading zero)
 my $TYPE_DIR = 0040;
 my $TYPE_FILE = 0100;
 
@@ -174,20 +181,23 @@ sub update_known_files {
 		my $type;
 		my $mode;
 		if ($e->{is_directory}) {
+			if (not exists $files{ "/$e->{path}" }) {
+				$files{ "/$e->{path}" } //= &share({});
+			}
 			$type = $TYPE_DIR;
 			$mode = 0755;
-			$files{ "/$e->{path}" }{'.'} = {
+			$files{ "/$e->{path}" }{'.'} = shared_clone({
 				type => $TYPE_DIR,
 				mode => 0755,
 				ctime => time(),
 				size => 4096,
-			};
-			$files{ "/$e->{path}" }{'..'} = {
+			});
+			$files{ "/$e->{path}" }{'..'} = shared_clone({
 				type => $TYPE_DIR,
 				mode => 0755,
 				ctime => time(),
 				size => 4096,
-			};
+			});
 		} else {
 			$type = $TYPE_FILE;
 			$mode = 0644;
@@ -217,7 +227,7 @@ sub update_known_files {
 		size => 4096,
 		fn => undef,
 	});
-	# ## %files
+	### %files
 }
 
 sub get_path_and_file {
@@ -245,7 +255,8 @@ sub get_path_and_file {
 sub e_getattr {
 	my ($dirs, $file) = get_path_and_file(shift);
 	return -ENOENT() unless exists($files{$dirs}{$file});
-	my $size = $files{$dirs}{$file}->{size} if exists $files{$dirs}{$file}->{size};
+	my $size;
+	$size = $files{$dirs}{$file}->{size} if exists $files{$dirs}{$file}->{size};
 	my ($modes) = ($files{$dirs}{$file}->{type}<<9) + $files{$dirs}{$file}->{mode};
 	my ($dev, $ino, $rdev, $blocks, $gid, $uid, $nlink, $blksize) = (0,0,0,1,$<,$<,1,1024);
 	my ($atime, $ctime, $mtime);
@@ -308,7 +319,31 @@ sub e_read {
 	}
 }
 
-sub e_statfs { return 255, 1, 1, 1, 1, 2 }
+sub e_statfs {
+	my $namelen    = 255;
+	my $files      = 0;
+	my $files_free = 50000; # eh
+	my $blocksize = 4096;
+	my $blocks     = (1024 * 1024 * 1024) / $blocksize; # 1 GB; neocities gives out 1gb for free
+	if ($paid) {
+		$blocks = ((1024 * 1024 * 1024) * 50) / $blocksize; # 50 GB; if you pay, you get 50gb!! $5/month
+	}
+	my $all_file_sizes = 0;
+	for my $dir (keys %files) {
+		for my $file (keys %{ $files{ $dir } }) {
+			### $file
+			next if $file eq '..'; 
+			next if $file eq '.';
+			next if $files{ $dir }{ $file }->{ type } == $TYPE_DIR; #neocities doesn't seem to track this one
+			$all_file_sizes += $files{ $dir }{ $file }->{size};
+			$files++;
+		}
+	}
+	### $all_file_sizes
+	### $files
+	my $blocks_avail = $blocks - ($all_file_sizes / $blocksize);
+	return $namelen, $files, $files_free, $blocks, $blocks_avail, $blocksize;
+}
 
 sub e_write {
 	my ($dirs, $file) = get_path_and_file(shift);
@@ -398,24 +433,46 @@ sub e_mkdir {
 	my ($dirs, $file) = get_path_and_file($path);
 	return -EEXIST if exists $files{$dirs}{$file};
 
-	$files{$dirs}{$file} = {
+	if (not exists $files{ $dirs }) {
+		$files{ $dirs } //= &share({});
+	}
+	if (not exists $files{ $dirs }{ $file }) {
+		$files{ $dirs }{ $file } //= &share({});
+	}
+
+	# create the 'file' that is the directory (so users can `cd example'
+	$files{$dirs}{$file} = shared_clone({
 		type => $TYPE_DIR,
 		mode => 0755,
 		ctime => time(),
 		size => 4096,
-	};
-	$files{$path}{'.'} = {
+	});
+
+	# now, create the hash table; e.g. $path = '/dir/example'
+	if (not exists $files{ $path }) {
+		$files{ $path } //= &share({});
+	}
+	
+
+	if (not exists $files{ $path }{'.'}) {
+		$files{ $path }{'.'} //= &share({});
+	}
+	$files{$path}{'.'} = shared_clone({
 		type => $TYPE_DIR,
 		mode => 0755,
 		ctime => time(),
 		size => 4096,
-	};
-	$files{$path}{'..'} = {
+	});
+
+	if (not exists $files{ $path }{'..'}) {
+		$files{ $path }{'.'} //= &share({});
+	}
+	$files{$path}{'..'} = shared_clone({
 		type => $TYPE_DIR,
 		mode => 0755,
 		ctime => time(),
 		size => 4096,
-	};
+	});
 	return 0;
 }
 
