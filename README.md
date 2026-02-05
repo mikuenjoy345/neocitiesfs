@@ -6,7 +6,7 @@ This allows one to mount their neocities account and access it with their termin
 Perl
 Your OS can do Fuse
 
-### Debian
+### Debian/Ubuntu
 ```
 apt install libfuse-perl libjson-perl libfile-slurper-perl libmojolicious-perl
 ```

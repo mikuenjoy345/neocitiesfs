@@ -1,5 +1,5 @@
 {
-	"user":"username",
+	"user":"miku",
 	"pass":"password; or delete this line and api key will be used",
 	"api":"aaaaaaaaaaaaaaaaaaaaaaaaaaa",
 	"paid":false
