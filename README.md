@@ -3,8 +3,8 @@ This allows one to mount their neocities account and access it with their termin
 ( https://jjakke.neocities.org/ )
 
 ## Prerequisites
-Perl
-Your OS can do Fuse
+* Perl
+* Your OS can do Fuse
 
 ### Debian/Ubuntu
 ```
